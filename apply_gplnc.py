@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -513,6 +514,7 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--owner", default="")
+    ap.add_argument("--workers", type=int, default=1)
     args = ap.parse_args()
 
     repos = list_repos()
@@ -549,15 +551,40 @@ def main() -> int:
 
     root = pathlib.Path(tempfile.mkdtemp(prefix="gplnc-"))
     done, failed = [], []
-    for t in todo:
-        name = t["full_name"]
+
+    def work(item):
+        name = item["full_name"]
         try:
-            ok = process(t, root, gpl_en, gpl_zh)
-            (done if ok else failed).append(name)
-            print(("OK  " if ok else "SKIP") + f" {name} [{t['action']}]", file=sys.stderr)
+            ok = process(item, root / "w" + str(os.getpid()), gpl_en, gpl_zh)
+            return name, ok, None
         except Exception as exc:  # noqa: BLE001
-            failed.append(name)
-            print(f"ERR {name}: {exc}", file=sys.stderr)
+            return name, False, str(exc)
+
+    if args.workers > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            for name, ok, err in pool.map(work, todo):
+                if err:
+                    failed.append(name)
+                    print(f"ERR {name}: {err[:160]}", file=sys.stderr)
+                elif ok:
+                    done.append(name)
+                    print(f"OK   {name}", file=sys.stderr)
+                else:
+                    print(f"SKIP {name}", file=sys.stderr)
+    else:
+        for t in todo:
+            name, ok, err = work(t)
+            if err:
+                failed.append(name)
+                print(f"ERR {name}: {err[:160]}", file=sys.stderr)
+            elif ok:
+                done.append(name)
+                print(f"OK   {name}", file=sys.stderr)
+            else:
+                print(f"SKIP {name}", file=sys.stderr)
+
     shutil.rmtree(root, ignore_errors=True)
     print(f"\ndone={len(done)} failed/skipped={len(failed)}", file=sys.stderr)
     if failed:
@@ -587,6 +614,7 @@ def process(t: dict, root: pathlib.Path, gpl_en: str, gpl_zh: str) -> bool:
         write_files(dest, lic, lic_zh, docs_en, docs_zh, replace=True)
     else:
         write_files(dest, lic, lic_zh, docs_en, docs_zh, replace=False)
+    update_badges(dest)
 
     msg = "Relicense under GPLNC-1.0: GPL-3.0-only plus the No-Claude Clause"
     c = run(["git", "-C", str(dest), "add", "-A"])
@@ -628,6 +656,33 @@ def write_files(dest: pathlib.Path, lic: str, lic_zh: str,
         pz = dest / "LICENSE.zh-CN"
         if not pz.exists():
             pz.write_text(RIDER_ZH.lstrip("\n"))
+
+
+BADGE_PATTERNS = [
+    # (regex, replacement)
+    (r"\[!\[License: GPL v3\]\(https://img\.shields\.io/badge/License-GPLv3-blue\.svg\)\]\([^)]*\)",
+     "[![License: GPLNC-1.0](https://img.shields.io/badge/License-GPLNC--1.0-blue.svg)](LICENSE)"),
+    (r"\[!\[License: MIT\]\(https://img\.shields\.io/badge/License-MIT-blue\.svg\)\]\([^)]*\)",
+     "[![License: GPLNC-1.0](https://img.shields.io/badge/License-GPLNC--1.0-blue.svg)](LICENSE)"),
+    (r"\[!\[许可证[:：] ?GPL ?v?3\]\(https://img\.shields\.io/badge/License-GPLv3-blue\.svg\)\]\([^)]*\)",
+     "[![许可证：GPLNC-1.0](https://img.shields.io/badge/License-GPLNC--1.0-blue.svg)](LICENSE)"),
+    (r"\[!\[许可证[:：] ?MIT\]\(https://img\.shields\.io/badge/License-MIT-blue\.svg\)\]\([^)]*\)",
+     "[![许可证：GPLNC-1.0](https://img.shields.io/badge/License-GPLNC--1.0-blue.svg)](LICENSE)"),
+]
+
+
+def update_badges(dest: pathlib.Path) -> int:
+    """Point existing license badges at the new license file."""
+    n = 0
+    for p in sorted(dest.glob("README*.md")):
+        txt = p.read_text(errors="ignore")
+        new = txt
+        for pat, rep in BADGE_PATTERNS:
+            new = re.sub(pat, rep, new)
+        if new != txt:
+            p.write_text(new)
+            n += 1
+    return n
 
 
 if __name__ == "__main__":
