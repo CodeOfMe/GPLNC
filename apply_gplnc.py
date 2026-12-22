@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tempfile
 
 ORG = "CodeOfMe"
@@ -40,8 +41,24 @@ GPLNC_MARKER = "GPLNC-1.0"
 UPSTREAM_KEYS = {"mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc", "mpl-2.0", "unlicense", "zlib"}
 
 
-def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+def run(cmd: list[str], retries: int = 0, **kw) -> subprocess.CompletedProcess:
+    """Run a command, retrying transient network failures."""
+    attempts = max(1, retries + 1)
+    last = None
+    for i in range(attempts):
+        last = subprocess.run(cmd, capture_output=True, text=True, **kw)
+        if last.returncode == 0:
+            return last
+        err = (last.stderr or "").lower()
+        transient = any(k in err for k in (
+            "rpc failed", "tls connect", "curl", "could not resolve",
+            "timed out", "unable to access", "unexpected disconnect",
+            "the remote end hung up", "early eof", "connection reset",
+        ))
+        if not transient or i == attempts - 1:
+            return last
+        time.sleep(3 * (i + 1))
+    return last
 
 
 def gh_api(path: str, jq: str | None = None) -> str:
@@ -601,8 +618,9 @@ def process(t: dict, root: pathlib.Path) -> bool:
     if dest.exists():
         shutil.rmtree(dest)
     url = f"https://github.com/{name}.git"
-    p = run(["git", "clone", "--depth", "1", "--branch", t["branch"], url, str(dest)],
-            timeout=900)
+    p = run(["git", "-c", "http.postBuffer=524288000",
+             "clone", "--depth", "1", "--branch", t["branch"], url, str(dest)],
+            retries=3, timeout=1800)
     if p.returncode != 0:
         # An empty repository has no branch to check out; initialise instead.
         if "Could not find remote branch" in p.stderr or "remote repository is empty" in p.stderr:
@@ -643,7 +661,7 @@ def finalize(t: dict, dest: pathlib.Path) -> bool:
              "-m", "Bilingual notice: LICENSE (English), LICENSE.zh-CN (Chinese), GPL-3.0 texts in docs/."])
     if c.returncode != 0:
         raise RuntimeError(f"commit: {c.stderr.strip()[:160]}")
-    c = run(["git", "-C", str(dest), "push", "origin", t["branch"]])
+    c = run(["git", "-C", str(dest), "push", "origin", t["branch"]], retries=4)
     if c.returncode != 0:
         raise RuntimeError(f"push: {c.stderr.strip()[:160]}")
     return True
