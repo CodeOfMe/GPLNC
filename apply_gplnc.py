@@ -29,6 +29,8 @@ import sys
 import tempfile
 
 ORG = "CodeOfMe"
+GPL_EN = ""
+GPL_ZH = ""
 HOLDER_DEFAULT = "CodeOfMe"
 GPLNC_REPO = "CodeOfMe/GPLNC"
 
@@ -545,9 +547,10 @@ def main() -> int:
     if not args.apply:
         return 0
 
-    gpl_en = pathlib.Path("/Users/fred/.jcode/scratch/gpl-3.0.txt").read_text()
+    global GPL_EN, GPL_ZH
+    GPL_EN = pathlib.Path("/Users/fred/.jcode/scratch/gpl-3.0.txt").read_text()
     zh_path = pathlib.Path(__file__).resolve().parent / "docs" / "GPL-3.0.zh-CN.txt"
-    gpl_zh = zh_path.read_text()
+    GPL_ZH = zh_path.read_text()
 
     root = pathlib.Path(tempfile.mkdtemp(prefix="gplnc-"))
     done, failed = [], []
@@ -555,7 +558,7 @@ def main() -> int:
     def work(item):
         name = item["full_name"]
         try:
-            ok = process(item, root / ("w" + str(os.getpid())), gpl_en, gpl_zh)
+            ok = process(item, root / ("w" + str(os.getpid())))
             return name, ok, None
         except Exception as exc:  # noqa: BLE001
             return name, False, str(exc)
@@ -592,14 +595,21 @@ def main() -> int:
     return 0
 
 
-def process(t: dict, root: pathlib.Path, gpl_en: str, gpl_zh: str) -> bool:
+def process(t: dict, root: pathlib.Path) -> bool:
     name = t["full_name"]
     dest = root / (name.replace("/", "__") + f"-{os.getpid()}")
     if dest.exists():
         shutil.rmtree(dest)
     url = f"https://github.com/{name}.git"
-    p = run(["git", "clone", "--depth", "1", "--branch", t["branch"], url, str(dest)])
+    p = run(["git", "clone", "--depth", "1", "--branch", t["branch"], url, str(dest)],
+            timeout=900)
     if p.returncode != 0:
+        # An empty repository has no branch to check out; initialise instead.
+        if "Could not find remote branch" in p.stderr or "remote repository is empty" in p.stderr:
+            dest.mkdir(parents=True, exist_ok=True)
+            run(["git", "-C", str(dest), "init", "-q", "-b", t["branch"]])
+            run(["git", "-C", str(dest), "remote", "add", "origin", url])
+            return finalize(t, dest)
         raise RuntimeError(f"clone failed: {p.stderr.strip()[:160]}")
 
     already = any((dest / f).exists() and GPLNC_MARKER in (dest / f).read_text(errors="ignore")
@@ -607,8 +617,12 @@ def process(t: dict, root: pathlib.Path, gpl_en: str, gpl_zh: str) -> bool:
     if already:
         return False
 
+    return finalize(t, dest)
+
+
+def finalize(t: dict, dest: pathlib.Path) -> bool:
     holder = guess_holder(t, dest)
-    lic, lic_zh, (docs_en, docs_zh) = build_bundle(holder, gpl_en, gpl_zh)
+    lic, lic_zh, (docs_en, docs_zh) = build_bundle(holder, GPL_EN, GPL_ZH)
 
     if t["action"] == "replace":
         write_files(dest, lic, lic_zh, docs_en, docs_zh, replace=True)
