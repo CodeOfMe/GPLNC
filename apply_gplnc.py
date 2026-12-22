@@ -625,6 +625,7 @@ def process(t: dict, root: pathlib.Path) -> bool:
 
 
 def _process(t: dict, dest: pathlib.Path) -> bool:
+    name = t["full_name"]
     url = f"https://github.com/{name}.git"
     p = run(["git", "-c", "http.postBuffer=524288000",
              "clone", "--depth", "1", "--branch", t["branch"], url, str(dest)],
