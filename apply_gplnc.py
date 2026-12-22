@@ -717,14 +717,19 @@ BADGE_PATTERNS = [
 ]
 
 
-def update_badges(dest: pathlib.Path) -> int:
+def update_badges_text(txt: str) -> str:
     """Point existing license badges at the new license file."""
+    new = txt
+    for pat, rep in BADGE_PATTERNS:
+        new = re.sub(pat, rep, new)
+    return new
+
+
+def update_badges(dest: pathlib.Path) -> int:
     n = 0
     for p in sorted(dest.glob("README*.md")):
         txt = p.read_text(errors="ignore")
-        new = txt
-        for pat, rep in BADGE_PATTERNS:
-            new = re.sub(pat, rep, new)
+        new = update_badges_text(txt)
         if new != txt:
             p.write_text(new)
             n += 1
