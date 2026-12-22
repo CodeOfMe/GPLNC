@@ -555,7 +555,7 @@ def main() -> int:
     def work(item):
         name = item["full_name"]
         try:
-            ok = process(item, root / "w" + str(os.getpid()), gpl_en, gpl_zh)
+            ok = process(item, root / ("w" + str(os.getpid())), gpl_en, gpl_zh)
             return name, ok, None
         except Exception as exc:  # noqa: BLE001
             return name, False, str(exc)
@@ -594,7 +594,7 @@ def main() -> int:
 
 def process(t: dict, root: pathlib.Path, gpl_en: str, gpl_zh: str) -> bool:
     name = t["full_name"]
-    dest = root / name.replace("/", "__")
+    dest = root / (name.replace("/", "__") + f"-{os.getpid()}")
     if dest.exists():
         shutil.rmtree(dest)
     url = f"https://github.com/{name}.git"
