@@ -617,6 +617,14 @@ def process(t: dict, root: pathlib.Path) -> bool:
     dest = root / (name.replace("/", "__") + f"-{os.getpid()}")
     if dest.exists():
         shutil.rmtree(dest)
+    try:
+        return _process(t, dest)
+    finally:
+        # Clone trees are large; do not leave them on disk.
+        shutil.rmtree(dest, ignore_errors=True)
+
+
+def _process(t: dict, dest: pathlib.Path) -> bool:
     url = f"https://github.com/{name}.git"
     p = run(["git", "-c", "http.postBuffer=524288000",
              "clone", "--depth", "1", "--branch", t["branch"], url, str(dest)],
