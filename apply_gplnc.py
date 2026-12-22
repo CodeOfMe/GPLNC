@@ -630,9 +630,11 @@ def process(t: dict, root: pathlib.Path) -> bool:
             return finalize(t, dest)
         raise RuntimeError(f"clone failed: {p.stderr.strip()[:160]}")
 
-    already = any((dest / f).exists() and GPLNC_MARKER in (dest / f).read_text(errors="ignore")
-                  for f in ("LICENSE", "LICENSE.zh-CN", "COPYING"))
-    if already:
+    lic_path = dest / "LICENSE"
+    if lic_path.exists() and GPLNC_MARKER in lic_path.read_text(errors="ignore"):
+        # License already applied; still refresh badges if they are stale.
+        if update_badges(dest):
+            return commit_and_push(t, dest)
         return False
 
     return finalize(t, dest)
@@ -648,7 +650,10 @@ def finalize(t: dict, dest: pathlib.Path) -> bool:
         write_files(dest, lic, lic_zh, docs_en, docs_zh, replace=False)
     update_badges(dest)
 
-    msg = "Relicense under GPLNC-1.0: GPL-3.0-only plus the No-Claude Clause"
+    return commit_and_push(t, dest)
+
+
+def commit_and_push(t: dict, dest: pathlib.Path) -> bool:
     c = run(["git", "-C", str(dest), "add", "-A"])
     if c.returncode != 0:
         raise RuntimeError(f"git add: {c.stderr.strip()[:160]}")
@@ -657,7 +662,7 @@ def finalize(t: dict, dest: pathlib.Path) -> bool:
         return False
     c = run(["git", "-C", str(dest),
              "-c", "user.name=CodeOfMe", "-c", "user.email=wedonotuse@outlook.com",
-             "commit", "-q", "-m", msg,
+             "commit", "-q", "-m", "Relicense under GPLNC-1.0: GPL-3.0-only plus the No-Claude Clause",
              "-m", "Bilingual notice: LICENSE (English), LICENSE.zh-CN (Chinese), GPL-3.0 texts in docs/."])
     if c.returncode != 0:
         raise RuntimeError(f"commit: {c.stderr.strip()[:160]}")
